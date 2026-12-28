@@ -1,0 +1,61 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>DSGO 미니 레이스</title>
+<style>
+body{margin:0;background:#0e0e10;color:#ecebe8;font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px}
+.bar{display:flex;gap:14px;flex-wrap:wrap;align-items:center;justify-content:center}
+input{background:#202024;color:inherit;border:1px solid #fff3;border-radius:6px;padding:6px 8px;width:120px}
+canvas{width:min(960px,100%);height:auto;border:1px solid #fff2;border-radius:10px;background:#14301f}
+.pad{display:none;gap:8px}.pad button{width:72px;height:56px;font-size:22px;background:#202024;color:inherit;border:1px solid #fff3;border-radius:10px;touch-action:none;user-select:none}
+@media(pointer:coarse){.pad{display:flex}}
+ol{margin:0;padding-left:20px}
+</style></head><body>
+<div class="bar"><b>DSGO 미니 레이스</b><input id="name" maxlength="12" placeholder="이름"><span id="status">연결 중…</span><span id="ping"></span></div>
+<canvas id="c" width="960" height="600"></canvas>
+<div class="pad"><button data-k="left">◀</button><button data-k="up">▲</button><button data-k="down">▼</button><button data-k="right">▶</button></div>
+<div><b>최고 랩 기록</b><ol id="records"></ol></div>
+<script>
+const $ = (id) => document.getElementById(id), g = $('c').getContext('2d');
+const keys = { up: false, down: false, left: false, right: false };
+const MAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right' };
+let ws, me = 0, cars = new Map();
+const send = (o) => ws?.readyState === 1 && ws.send(JSON.stringify(o));
+const set = (k, v) => { if (keys[k] !== v) { keys[k] = v; send({ t: 'keys', ...keys }); } };
+function records(list) { $('records').replaceChildren(...list.map((r) => Object.assign(document.createElement('li'), { textContent: `${r.name} — ${r.time.toFixed(2)}초` }))); }
+function connect() {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  ws.onopen = () => { $('status').textContent = '접속됨'; const n = $('name').value; if (n) send({ t: 'name', name: n }); };
+  ws.onclose = () => { $('status').textContent = '끊김, 다시 연결 중…'; cars.clear(); setTimeout(connect, 1500); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'hello') { me = m.id; records(m.records); }
+    else if (m.t === 'records') records(m.records);
+    else if (m.t === 'pong') $('ping').textContent = `핑 ${Math.round(performance.now() - m.at)}ms`;
+    else if (m.t === 'state') {
+      const next = new Map();
+      for (const [id, x, y, a, laps, name, color] of m.cars) { const old = cars.get(id); next.set(id, { x: old?.x ?? x, y: old?.y ?? y, a, tx: x, ty: y, laps, name, color }); }
+      cars = next;
+    }
+  };
+}
+addEventListener('keydown', (e) => { if (MAP[e.code] && e.target.id !== 'name') { e.preventDefault(); set(MAP[e.code], true); } });
+addEventListener('keyup', (e) => { if (MAP[e.code]) set(MAP[e.code], false); });
+addEventListener('blur', () => Object.keys(keys).forEach((k) => set(k, false)));
+for (const b of document.querySelectorAll('[data-k]')) { b.onpointerdown = () => set(b.dataset.k, true); b.onpointerup = b.onpointerleave = b.onpointercancel = () => set(b.dataset.k, false); }
+$('name').value = localStorage.getItem('name') || '';
+$('name').onchange = () => { localStorage.setItem('name', $('name').value); send({ t: 'name', name: $('name').value }); $('name').blur(); };
+setInterval(() => send({ t: 'ping', at: performance.now() }), 1000);
+const ellipse = (a, b, color) => { g.fillStyle = color; g.beginPath(); g.ellipse(480, 300, a, b, 0, 0, Math.PI * 2); g.fill(); };
+function draw() {
+  g.clearRect(0, 0, 960, 600);
+  ellipse(430, 260, '#3a3a42'); ellipse(250, 110, '#14301f');
+  g.fillStyle = '#fff'; for (let y = 410; y < 560; y += 15) g.fillRect(478 + ((y / 15) % 2) * 4, y, 4, 8);
+  g.textAlign = 'center'; g.font = '12px system-ui';
+  for (const [id, c] of cars) {
+    // 받은 위치로 부드럽게 따라간다
+    c.x += (c.tx - c.x) * 0.35; c.y += (c.ty - c.y) * 0.35;
+    g.save(); g.translate(c.x, c.y); g.rotate(c.a); g.fillStyle = c.color; g.fillRect(-12, -7, 24, 14); g.fillStyle = '#0008'; g.fillRect(3, -5, 5, 10); g.restore();
+    g.fillStyle = id === me ? '#fff' : '#ccc'; g.fillText(`${id === me ? '▼ ' : ''}${c.name} · ${c.laps}랩`, c.x, c.y - 16);
+  }
+  requestAnimationFrame(draw);
+}
+connect(); draw();
+</script></body></html>
